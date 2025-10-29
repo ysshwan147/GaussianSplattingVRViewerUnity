@@ -172,3 +172,17 @@ extern "C" UNITY_INTERFACE_EXPORT UnityRenderingEvent UNITY_INTERFACE_API GetRen
 {
     return OnRenderEvent;
 }
+
+extern "C" UNITY_INTERFACE_EXPORT int UNITY_INTERFACE_API StreamModelFromData(
+    float* pos, float* rot, float* scale, float* opacity, float* sh, int count)
+{
+    if (api == nullptr) return false;
+    return api->StreamModelFromData(pos, rot, scale, opacity, sh, count);
+}
+
+extern "C" UNITY_INTERFACE_EXPORT int UNITY_INTERFACE_API UpdateModelData(
+	int modelId, float* pos, float* rot, float* scale, float* opacity, float* sh, int count)
+{
+    if (api == nullptr) return false;
+    return api->UpdateModelData(modelId, pos, rot, scale, opacity, sh, count);
+}

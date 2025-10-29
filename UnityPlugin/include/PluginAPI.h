@@ -92,6 +92,13 @@ public:
 	virtual POV* CreatePOV() = 0;
 	virtual void Init() = 0;
 
+	int StreamModelFromData(float* pos_array, float* rot_array, float* scale_array,
+		float* opacity_array, float* sh_array, int count);
+
+	int UpdateModelData(int modelId,
+		float* pos_array, float* rot_array, float* scale_array,
+		float* opacity_array, float* sh_array, int count);
+
 public:
 	static PluginAPI* Create(UnityGfxRenderer s_DeviceType, IUnityInterfaces* s_UnityInterfaces);
 

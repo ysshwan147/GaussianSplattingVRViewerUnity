@@ -410,3 +410,61 @@ PluginAPI* PluginAPI::Create(UnityGfxRenderer s_DeviceType, IUnityInterfaces* s_
 	}
 	return nullptr;
 }
+
+int PluginAPI::StreamModelFromData(float* pos_array, float* rot_array, float* scale_array,
+	float* opacity_array, float* sh_array, int count)
+{
+	if (count <= 0 || !pos_array || !rot_array || !scale_array || !opacity_array || !sh_array)
+	return false;
+
+	const int SH_DEGREE = 3;
+	const int SH_COEFFS = (SH_DEGREE + 1) * (SH_DEGREE + 1) * 3;
+
+	std::vector<Pos> pos(count);
+	std::vector<Rot> rot(count);
+	std::vector<Scale> scale(count);
+	std::vector<float> opacity(count);
+	std::vector<SHs<3>> shs(count);
+
+	for (int i = 0; i < count; ++i) {
+	pos[i] = Vector3f(pos_array[i * 3 + 0], pos_array[i * 3 + 1], pos_array[i * 3 + 2]);
+	float qx = rot_array[i * 4 + 0], qy = rot_array[i * 4 + 1], qz = rot_array[i * 4 + 2], qw = rot_array[i * 4 + 3];
+	float norm = sqrt(qx*qx + qy*qy + qz*qz + qw*qw + 1e-8f);
+	rot[i].rot[0] = qx / norm; rot[i].rot[1] = qy / norm;
+	rot[i].rot[2] = qz / norm; rot[i].rot[3] = qw / norm;
+	scale[i].scale[0] = scale_array[i * 3 + 0];
+	scale[i].scale[1] = scale_array[i * 3 + 1];
+	scale[i].scale[2] = scale_array[i * 3 + 2];
+	opacity[i] = opacity_array[i];
+	for (int j = 0; j < SH_COEFFS; ++j)
+	shs[i].shs[j] = sh_array[i * SH_COEFFS + j];
+	}
+
+	Vector3f minn(FLT_MAX, FLT_MAX, FLT_MAX), maxx = -minn;
+	for (int i = 0; i < count; ++i) {
+	minn = minn.cwiseMin(pos[i]);
+	maxx = maxx.cwiseMax(pos[i]);
+	}
+
+	splat.pos = std::move(pos);
+	splat.rot = std::move(rot);
+	splat.scale = std::move(scale);
+	splat.opacity = std::move(opacity);
+	splat.shs = std::move(shs);
+	splat.count_cpu = count;
+
+	splat.SetSceneBounds(minn, maxx);
+
+	int model_id = splat.CopyToCuda();
+
+	splat.SetModelSceneBounds(model_id);
+
+	return model_id;
+}
+
+int PluginAPI::UpdateModelData(int modelId,
+    float* pos_array, float* rot_array, float* scale_array,
+    float* opacity_array, float* sh_array, int count)
+{
+    return splat.UpdateModelData(modelId, pos_array, rot_array, scale_array, opacity_array, sh_array, count);
+}

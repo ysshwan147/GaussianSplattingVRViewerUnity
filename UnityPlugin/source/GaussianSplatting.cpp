@@ -58,6 +58,17 @@ template<typename T> float* remove_cuda(float* cuda, size_t sz, size_t pos, size
 	return ncuda;
 }
 
+template<typename T> bool update_cuda(float* cuda, size_t pos, vector<T>& data) {
+	if (cuda == nullptr) { return false; }
+
+	size_t spos = sizeof(T) * pos;
+	size_t snb = sizeof(T) * data.size();
+
+	CUDA_SAFE_CALL_ALWAYS(cudaMemcpy(((char*)cuda) + spos, data.data(), snb, cudaMemcpyHostToDevice));
+
+	return true;
+}
+
 //Gaussian Splatting data structure
 template<int D>
 struct RichPoint
@@ -503,4 +514,72 @@ int loadPly(const char* filename,
 		}
 	}
 	return lcount;
+}
+
+int GaussianSplattingRenderer::UpdateModelData(int modelId,
+    float* pos_array, float* rot_array, float* scale_array,
+    float* opacity_array, float* sh_array, int count)
+{
+	bool found = false;
+	for (SplatModel& m : models) {
+		if (m.index == modelId) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) return -7;
+
+    const int SH_DEGREE = 3;
+    const int SH_COEFFS = (SH_DEGREE + 1) * (SH_DEGREE + 1) * 3;
+
+    // Update CPU-side data
+    for (int i = 0; i < count; ++i) {
+        pos[i] = Vector3f(pos_array[i * 3 + 0], pos_array[i * 3 + 1], pos_array[i * 3 + 2]);
+
+        float qx = rot_array[i * 4 + 0], qy = rot_array[i * 4 + 1], qz = rot_array[i * 4 + 2], qw = rot_array[i * 4 + 3];
+        float norm = sqrt(qx * qx + qy * qy + qz * qz + qw * qw + 1e-8f);
+        rot[i].rot[0] = qx / norm;
+        rot[i].rot[1] = qy / norm;
+        rot[i].rot[2] = qz / norm;
+        rot[i].rot[3] = qw / norm;
+
+        scale[i].scale[0] = scale_array[i * 3 + 0];
+        scale[i].scale[1] = scale_array[i * 3 + 1];
+        scale[i].scale[2] = scale_array[i * 3 + 2];
+
+        opacity[i] = opacity_array[i];
+
+        for (int j = 0; j < SH_COEFFS; ++j)
+            shs[i].shs[j] = sh_array[i * SH_COEFFS + j];
+    }
+
+    // Upload new data to GPU
+    int model = UpdateCudaBuffers(modelId);
+
+    return model;
+}
+
+int GaussianSplattingRenderer::UpdateCudaBuffers(int modelId) {
+	const std::lock_guard<std::mutex> lock(cuda_mtx);
+	
+	size_t start = 0;
+	std::list<SplatModel>::iterator mit = models.end();
+	for (std::list<SplatModel>::iterator it = models.begin(); it != models.end(); ++it) {
+		if (it->index == modelId) {
+			mit = it;
+			break;
+		}
+		start += it->size;
+	}
+
+	if (mit != models.end()) {
+		// Assumes GPU memory is already allocated and sized properly
+		if (!update_cuda(pos_cuda, start, pos)) return -2;
+		if (!update_cuda(rot_cuda, start, rot)) return -3;
+		if (!update_cuda(shs_cuda, start, shs)) return -4;
+		if (!update_cuda(opacity_cuda, start, opacity)) return -5;
+		if (!update_cuda(scale_cuda, start, scale)) return -6;
+	}
+
+	return modelId;
 }

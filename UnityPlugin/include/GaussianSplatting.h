@@ -92,6 +92,27 @@ public:
 	void GetModelCrop(int model, float* box_min, float* box_max);
 	int GetNbSplat();
 
+	void SetSceneBounds(const Vector3f& min, const Vector3f& max) {
+		_scenemin = min;
+		_scenemax = max;
+    }
+	
+	void SetModelSceneBounds(int model) {
+		for (std::list<SplatModel>::iterator it = models.begin(); it != models.end(); ++it) {
+			if (it->index == model) {
+				it->_scenemin = _scenemin;
+				it->_scenemax = _scenemax;
+				break;
+			}
+		}
+    }
+	
+	int UpdateModelData(int modelId,
+		float* pos_array, float* rot_array, float* scale_array,
+		float* opacity_array, float* sh_array, int count);
+
+	int UpdateCudaBuffers(int modelId);
+
 private:
 	void AllocateRenderContexts();
 };
