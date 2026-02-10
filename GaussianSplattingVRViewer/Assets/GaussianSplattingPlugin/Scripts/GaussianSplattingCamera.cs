@@ -14,7 +14,10 @@ public class GaussianSplattingCamera : MonoBehaviour
 	[Header("Dynamic Parameters")]
 	[Range(0.1f, 1f)]
 	public float texFactor = 0.7f;
-	
+	public bool controlFov = false;
+	[Range(0.1f, 179f)]
+	public float rendering_fovy = 90;
+
 	private GaussianSplatting gs = null;
 	private Camera cam;
 	private int[] pov = { 0, 0 };
@@ -87,7 +90,16 @@ public class GaussianSplattingCamera : MonoBehaviour
 			{
 				if (tex != null && tex[i] != null)
 				{
-					float fovy = cam.fieldOfView * Mathf.PI / 180;
+					float fovy;
+					if (controlFov)
+                    {
+						fovy = rendering_fovy * Mathf.PI / 180;
+					}
+					else
+                    {
+						fovy = cam.fieldOfView * Mathf.PI / 180;
+					}
+
 					Matrix4x4 proj_mat = cam.projectionMatrix;
 					Vector3 cam_pos = cam.transform.position;
 					Quaternion cam_rot = cam.transform.rotation;

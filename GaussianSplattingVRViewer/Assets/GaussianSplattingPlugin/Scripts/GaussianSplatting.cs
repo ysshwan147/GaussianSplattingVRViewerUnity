@@ -51,8 +51,213 @@ public class GaussianSplatting : MonoBehaviour
 		[DllImport("gaussiansplatting", EntryPoint = "IsDrawn")] public static extern bool IsDrawn(int pov);
 		[DllImport("gaussiansplatting", EntryPoint = "IsPreprocessed")] public static extern bool IsPreprocessed(int pov);
 		[DllImport("gaussiansplatting", EntryPoint = "GetNbSplat")] public static extern int GetNbSplat();
+		[DllImport("gaussiansplatting", EntryPoint = "StreamModelFromData")] public static extern int StreamModelFromData(float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count);
+		[DllImport("gaussiansplatting", EntryPoint = "UpdateModelData")] public static extern int UpdateModelData(int modelId, float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count);
 	}
 
+	#region UpdatedByARKit2GaussianAvatars
+	public void InitStreamedModelData(float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count)
+	{
+		Debug.Log("call StreamModelData");
+
+		// Ensure the native plugin is initialized
+		if (!Native.IsAPIReady())
+		{
+			Debug.LogWarning("GaussianSplatting API is not ready yet.");
+			return;
+		}
+
+		lock (registeredModels)
+		{
+			// If a previous streamed model exists, remove it before streaming new data
+			RegisteredModel prevModel = null;
+			foreach (RegisteredModel m in registeredModels)
+			{
+				Debug.Log("debug 0");
+				if (!m.isInError && m.model != null && m.modelId > 0 && m.model.modelFilePath == string.Empty)
+				{
+					Debug.Log("debug 1");
+					// Identify the streaming model by an empty file path (or by a flag if one was set)
+					prevModel = m;
+					break;
+				}
+			}
+			if (prevModel != null)
+			{
+				Debug.Log("debug 2");
+				// Deactivate and remove the previous model from GPU memory
+				Native.SetActiveModel(prevModel.modelId, false);
+				Native.RemoveModelFromCuda(prevModel.modelId);
+				prevModel.modelId = 0;
+				registeredModels.Remove(prevModel);
+			}
+
+			// Create or reuse a GaussianSplattingModel for the streamed data
+			GaussianSplattingModel streamModel;
+			if (prevModel != null && prevModel.model != null)
+			{
+				Debug.Log("debug 3");
+				// Reuse the existing model GameObject
+				streamModel = prevModel.model;
+				streamModel.cropBox = new Bounds();  // reset cropBox to trigger recalculation
+			}
+			else
+			{
+				Debug.Log("debug 4");
+				// Create a new dummy GameObject for the streamed model
+				GameObject streamObj = new GameObject("StreamedGaussianModel");
+				streamModel = streamObj.AddComponent<GaussianSplattingModel>();
+				streamModel.modelFilePath = string.Empty;      // signify a streamed model (no .ply file)
+				streamModel.cropBox = new Bounds();            // empty bounds to trigger auto-fit
+															   // Optionally, set parent or position of streamObj here if needed
+			}
+
+			// Register the new model (temporarily with modelId = 0)
+			RegisteredModel regModel = new RegisteredModel
+			{
+				model = streamModel,
+				modelId = 0,
+				isInError = false,
+				needToBeRemoved = false,
+				currentCropBox = new Bounds()
+			};
+			registeredModels.Add(regModel);
+
+			// Call the native plugin to stream the Gaussian data into GPU memory
+			int newModelId = Native.StreamModelFromData(pos, rot, scale, opacity, sh, count);
+
+			// Retrieve and set the model’s bounding box (cropBox) from the plugin
+			if (newModelId <= 0)
+			{
+				// Streaming failed – mark error and remove the model registration
+				regModel.isInError = true;
+				registeredModels.Remove(regModel);
+				Debug.LogError("StreamModelFromData failed to stream Gaussian model data.");
+				return;
+			}
+			else
+			{
+				Debug.Log("StreamModelFromData succeeded");
+			}
+
+			regModel.modelId = newModelId;
+
+			// Retrieve and set the model’s bounding box (cropBox) from the plugin
+			float[] min = new float[3];
+			float[] max = new float[3];
+			Native.GetModelCrop(newModelId, min, max);
+			Vector3 boundsMin = new Vector3(min[0], min[1], min[2]);
+			Vector3 boundsMax = new Vector3(max[0], max[1], max[2]);
+			Debug.Log("Model CropBox: Min=" + boundsMin + ", Max=" + boundsMax);
+			streamModel.cropBox.SetMinMax(boundsMin, boundsMax);
+			regModel.currentCropBox = streamModel.cropBox;
+
+			// Activate the model for rendering
+			Debug.Log("SetActiveModel ID: " + newModelId);
+			Native.SetActiveModel(newModelId, true);
+
+			// Update the plugin draw parameters on the next frame’s PreProcessPass.
+			// (The GaussianSplattingCamera script will call PreProcessPass and issue plugin events 
+			// to Preprocess and Draw in the rendering loop.)
+
+			// SendPreprocessEvent();
+			// SendDrawEvent();
+		}
+	}
+
+	public void UpdateStreamedModelData(float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count)
+	{
+		lock (registeredModels)
+		{
+			foreach (RegisteredModel m in registeredModels)
+			{
+				if (!m.isInError && m.model != null && m.model.modelFilePath == string.Empty && m.modelId > 0)
+				{
+					int modelId = Native.UpdateModelData(m.modelId, pos, rot, scale, opacity, sh, count);
+					Debug.Log("updated model id:" + modelId);
+					if (modelId < 0)
+					{
+						Debug.LogError("UpdateModelData failed");
+						m.isInError = true;
+					}
+					return;
+				}
+			}
+			Debug.LogWarning("No active streamed model to update.");
+		}
+	}
+
+	public int AddStreamedModelData(float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count)
+	{
+		if (!Native.IsAPIReady()) return -1;
+
+		// 새 GameObject로 streamed 모델 등록 (파일 경로 없는 모델)
+		GameObject streamObj = new GameObject("StreamedGaussianModel");
+		var streamModel = streamObj.AddComponent<GaussianSplattingModel>();
+		streamObj.SetActive(false);
+		streamModel.modelFilePath = string.Empty;
+		streamModel.cropBox = new Bounds();
+
+		var reg = new RegisteredModel
+		{
+			model = streamModel,
+			modelId = 0,
+			isInError = false,
+			needToBeRemoved = false,
+			currentCropBox = new Bounds()
+		};
+		lock (registeredModels)
+		{
+			registeredModels.Add(reg);
+		}
+
+		int id = Native.StreamModelFromData(pos, rot, scale, opacity, sh, count);
+		if (id <= 0)
+		{
+			reg.isInError = true;
+			lock (registeredModels) { registeredModels.Remove(reg); }
+			Debug.LogError("StreamModelFromData failed.");
+			return -1;
+		}
+
+		reg.modelId = id;
+		float[] min = new float[3], max = new float[3];
+		Native.GetModelCrop(id, min, max);
+		streamModel.cropBox.SetMinMax(new Vector3(min[0], min[1], min[2]), new Vector3(max[0], max[1], max[2]));
+		reg.currentCropBox = streamModel.cropBox;
+		Native.SetActiveModel(id, false); // 처음엔 비활성
+
+		return id;
+	}
+
+	public bool UpdateStreamedModelDataById(int modelId, float[] pos, float[] rot, float[] scale, float[] opacity, float[] sh, int count)
+	{
+		int r = Native.UpdateModelData(modelId, pos, rot, scale, opacity, sh, count);
+		if (r < 0)
+		{
+			Debug.LogError("UpdateModelData failed for id " + modelId);
+			return false;
+		}
+		return true;
+	}
+
+	public void SetStreamedModelActive(int modelId, bool active)
+	{
+		Native.SetActiveModel(modelId, active);
+		lock (registeredModels)
+		{
+			foreach (var m in registeredModels)
+			{
+				if (m.modelId == modelId && m.model != null)
+				{
+					m.model.gameObject.SetActive(active);   // <- GameObject도 함께 토글
+					break;
+				}
+			}
+		}
+	}
+
+	#endregion
 	private class RegisteredModel
 	{
 		public GaussianSplattingModel model;
