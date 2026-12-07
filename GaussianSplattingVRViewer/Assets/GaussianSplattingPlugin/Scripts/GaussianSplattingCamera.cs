@@ -21,6 +21,7 @@ public class GaussianSplattingCamera : MonoBehaviour
 	private GaussianSplatting gs = null;
 	private Camera cam;
 	private int[] pov = { 0, 0 };
+	private readonly int[] pendingPov = { 0, 0 };
 	private Coroutine initCo = null;
 
 	protected Texture2D[] tex;
@@ -190,18 +191,45 @@ public class GaussianSplattingCamera : MonoBehaviour
     #region Internal methods
 
 	protected void RemovePOV()
-    {
-		if (pov[0] > 0)
+	{
+		// Detach the native POVs before destroying the camera depth textures they use.
+		for (int i = 0; i < pov.Length; ++i)
 		{
-			int pov0 = pov[0];
-			pov[0] = 0;
-
-			if (isXr)
+			if (pov[i] > 0)
 			{
-				gs.RemovePOV(pov[1]);
+				gs.RemovePOV(pov[i]);
+				pov[i] = 0;
 			}
-			gs.RemovePOV(pov0);
+			if (pendingPov[i] > 0)
+			{
+				gs.RemovePOV(pendingPov[i]);
+				pendingPov[i] = 0;
+			}
+		}
 
+		DestroyTextures(tex);
+		DestroyTextures(depthTex);
+		DestroyTextures(camDepthTex);
+		DestroyTextures(camDepthRTex);
+		tex = null;
+		depthTex = null;
+		camDepthTex = null;
+		camDepthRTex = null;
+	}
+
+	private static void DestroyTextures(Texture[] textures)
+	{
+		if (textures == null) return;
+
+		foreach (Texture texture in textures)
+		{
+			if (texture == null) continue;
+
+			if (texture is RenderTexture renderTexture)
+			{
+				renderTexture.Release();
+			}
+			Destroy(texture);
 		}
 	}
 
@@ -230,7 +258,6 @@ public class GaussianSplattingCamera : MonoBehaviour
 
 		Vector2Int resolution = new Vector2Int((int)(cam.pixelWidth * texFactor), (int)(cam.pixelHeight * texFactor));
 		InternalTexSize = resolution;
-		int[] temp_pov = { 0, 0 };
 		for (int i = 0; i < (isXr ? 2 : 1); ++i)
 		{
 			camDepthRTex[i] = new RenderTexture(resolution.x, resolution.y, 0, RenderTextureFormat.RFloat, 0);
@@ -238,7 +265,7 @@ public class GaussianSplattingCamera : MonoBehaviour
 			camDepthRTex[i].Create();
 
 			camDepthTex[i] = new Texture2D(resolution.x, resolution.y, TextureFormat.RFloat, false);
-			temp_pov[i] = gs.CreatePOV(resolution, camDepthTex[i]);
+			pendingPov[i] = gs.CreatePOV(resolution, camDepthTex[i]);
 		}
 
 		gs.SendInitEvent();
@@ -246,18 +273,18 @@ public class GaussianSplattingCamera : MonoBehaviour
 		for (int i = 0; i < (isXr ? 2 : 1); ++i)
         {
 
-			yield return new WaitUntil(() => gs.IsPovInitialized(temp_pov[i]));
+			yield return new WaitUntil(() => gs.IsPovInitialized(pendingPov[i]));
 			
-			tex[i] = gs.CreateExternalPovTexture(temp_pov[i], resolution);
-			depthTex[i] = gs.CreateExternalPovDepthTexture(temp_pov[i], resolution);
+			tex[i] = gs.CreateExternalPovTexture(pendingPov[i], resolution);
+			depthTex[i] = gs.CreateExternalPovDepthTexture(pendingPov[i], resolution);
 		}
 
-		//Set pov value when all is ready
-		if (isXr)
-        {
-			pov[1] = temp_pov[1];
+		// Publish the POVs only when all of them are ready to render.
+		for (int i = 0; i < pov.Length; ++i)
+		{
+			pov[i] = pendingPov[i];
+			pendingPov[i] = 0;
 		}
-		pov[0] = temp_pov[0];
 		initCo = null;
 	}
 
